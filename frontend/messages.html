@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Messages — Pulse</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="navbar" id="navbar"></nav>
+<div class="dm-layout">
+  <!-- Sidebar: conversation list -->
+  <div class="dm-sidebar">
+    <div class="dm-sidebar-header">
+      <h2>Messages</h2>
+      <button class="btn btn-primary btn-sm" onclick="showNewDM()">+ New</button>
+    </div>
+    <div class="dm-search-wrap">
+      <input type="text" id="dm-search" placeholder="Search conversations…" oninput="filterConvs(this.value)">
+    </div>
+    <div id="new-dm-panel" style="display:none;padding:14px 16px;border-bottom:1px solid var(--border)">
+      <div style="font-size:.82rem;color:var(--text3);margin-bottom:8px;font-weight:600;text-transform:uppercase;letter-spacing:.05em">New message to</div>
+      <input type="text" id="new-dm-username" placeholder="Enter username…" class="form-control" style="margin-bottom:8px;border-radius:99px;font-size:.86rem" onkeydown="if(event.key==='Enter')startDM()">
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary btn-sm" onclick="startDM()">Open chat</button>
+        <button class="btn btn-ghost btn-sm" onclick="hideNewDM()">Cancel</button>
+      </div>
+    </div>
+    <div class="dm-conv-list" id="conv-list">
+      <div class="loading-wrap"><div class="spinner" style="width:20px;height:20px;margin:20px auto"></div></div>
+    </div>
+  </div>
+
+  <!-- Chat window -->
+  <div class="dm-chat" id="dm-chat">
+    <div class="dm-empty-chat">
+      <div class="dm-empty-chat-icon">✦</div>
+      <h3>Your Messages</h3>
+      <p style="font-size:.86rem;color:var(--text3);margin-top:6px">Select a conversation or start a new one</p>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+let currentChatUser = null;
+let allConvs = [];
+let pollInterval = null;
+
+// Redirect if not logged in
+if (!Auth.isLoggedIn()) window.location.href = 'login.html';
+
+// Check if opened with a specific user from ?u= param
+const urlParams = new URLSearchParams(location.search);
+const preloadUser = urlParams.get('u');
+
+async function loadConversations() {
+  try {
+    allConvs = await api('/posts/dm/conversations/');
+    renderConvList(allConvs);
+    if (preloadUser && !currentChatUser) openChat(preloadUser);
+  } catch(e) {
+    document.getElementById('conv-list').innerHTML = '<div style="padding:20px;color:var(--text3);font-size:.86rem">Could not load conversations.</div>';
+  }
+}
+
+function renderConvList(convs) {
+  const el = document.getElementById('conv-list');
+  if (!convs.length) {
+    el.innerHTML = '<div style="padding:24px 16px;color:var(--text3);font-size:.86rem;text-align:center">No conversations yet.<br>Start one with the + button!</div>';
+    return;
+  }
+  el.innerHTML = convs.map(c => `
+    <div class="dm-conv-item ${currentChatUser===c.user.username?'active':''}" onclick="openChat('${c.user.username}')">
+      ${avatarHTML(c.user, 'av-md')}
+      <div class="dm-conv-info">
+        <div class="dm-conv-name">${c.user.username}</div>
+        <div class="dm-conv-preview">${escHtml(c.last_message||'Start a conversation')}</div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+        <div class="dm-conv-time">${c.last_time ? timeAgo(c.last_time) : ''}</div>
+        ${c.unread_count > 0 ? `<div style="background:var(--accent);color:#fff;font-size:.68rem;font-weight:700;padding:1px 6px;border-radius:99px">${c.unread_count}</div>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+
+function filterConvs(q) {
+  const filtered = allConvs.filter(c => c.user.username.toLowerCase().includes(q.toLowerCase()));
+  renderConvList(filtered);
+}
+
+async function openChat(username) {
+  currentChatUser = username;
+  renderConvList(allConvs);
+
+  const chatEl = document.getElementById('dm-chat');
+  chatEl.innerHTML = `
+    <div class="dm-chat-header">
+      <a href="profile.html?u=${username}">${avatarHTML({username}, 'av-md')}</a>
+      <div>
+        <div class="dm-chat-name"><a href="profile.html?u=${username}" style="color:var(--text)">@${username}</a></div>
+        <div class="dm-chat-status">Active now</div>
+      </div>
+      <div style="margin-left:auto">
+        <a href="profile.html?u=${username}" class="btn btn-ghost btn-sm">View profile</a>
+      </div>
+    </div>
+    <div class="dm-messages" id="dm-messages">
+      <div class="loading-wrap"><div class="spinner" style="width:22px;height:22px;margin:20px auto"></div></div>
+    </div>
+    <div class="dm-input-area">
+      <textarea id="dm-input" placeholder="Write a message…" rows="1"
+        onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"
+        oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,100)+'px'"></textarea>
+      <button class="dm-send-btn" onclick="sendMessage()">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      </button>
+    </div>
+  `;
+
+  await loadMessages(username);
+  document.getElementById('dm-input').focus();
+
+  // Poll for new messages every 3 seconds
+  if (pollInterval) clearInterval(pollInterval);
+  pollInterval = setInterval(() => loadMessages(username, true), 3000);
+}
+
+async function loadMessages(username, silent = false) {
+  try {
+    const messages = await api(`/posts/dm/${username}/`);
+    const el = document.getElementById('dm-messages');
+    if (!el) return;
+
+    const wasAtBottom = el.scrollHeight - el.clientHeight <= el.scrollTop + 60;
+
+    if (!messages.length) {
+      el.innerHTML = `<div style="text-align:center;color:var(--text3);font-size:.86rem;margin-top:40px">Say hello to @${username}! 👋</div>`;
+      return;
+    }
+
+    let html = '';
+    let lastDate = null;
+    messages.forEach(m => {
+      const msgDate = new Date(m.created_at).toDateString();
+      if (msgDate !== lastDate) {
+        html += `<div class="dm-date-sep">${msgDate === new Date().toDateString() ? 'Today' : msgDate}</div>`;
+        lastDate = msgDate;
+      }
+      html += `
+        <div class="dm-msg ${m.is_mine ? 'mine' : ''}">
+          ${!m.is_mine ? avatarHTML({username}, 'av-sm') : ''}
+          <div>
+            <div class="dm-bubble">${escHtml(m.body)}</div>
+            <div class="dm-msg-time">${timeAgo(m.created_at)}</div>
+          </div>
+        </div>
+      `;
+    });
+    el.innerHTML = html;
+
+    if (!silent || wasAtBottom) el.scrollTop = el.scrollHeight;
+
+    // Update conversation list preview
+    loadConversations();
+  } catch(e) {
+    if (!silent) console.error('Load messages error:', e);
+  }
+}
+
+async function sendMessage() {
+  const input = document.getElementById('dm-input');
+  const body = input.value.trim();
+  if (!body || !currentChatUser) return;
+  input.value = ''; input.style.height = 'auto';
+  try {
+    await api(`/posts/dm/${currentChatUser}/`, { method: 'POST', body: { body } });
+    await loadMessages(currentChatUser, true);
+    const el = document.getElementById('dm-messages');
+    if (el) el.scrollTop = el.scrollHeight;
+  } catch(e) { toast('Could not send message'); input.value = body; }
+}
+
+function showNewDM() { document.getElementById('new-dm-panel').style.display='block'; document.getElementById('new-dm-username').focus(); }
+function hideNewDM() { document.getElementById('new-dm-panel').style.display='none'; document.getElementById('new-dm-username').value=''; }
+function startDM() {
+  const username = document.getElementById('new-dm-username').value.trim();
+  if (!username) { toast('Enter a username'); return; }
+  hideNewDM();
+  openChat(username);
+}
+
+document.addEventListener('DOMContentLoaded', loadConversations);
+window.addEventListener('beforeunload', () => { if (pollInterval) clearInterval(pollInterval); });
+</script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Profile — Pulse</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="navbar" id="navbar"></nav>
+<div class="app-layout" style="grid-template-columns:1fr;max-width:680px">
+  <div id="profile-area"><div class="loading-wrap"><div class="spinner"></div></div></div>
+  <div class="tabs hidden" id="profile-tabs">
+    <button class="tab-btn active" onclick="switchTab('posts',this)">Posts</button>
+    <button class="tab-btn hidden" id="edit-tab" onclick="switchTab('edit',this)">Edit Profile</button>
+  </div>
+  <div id="profile-content"></div>
+</div>
+<script src="app.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const profileUsername = params.get('u');
+const me = Auth.getUser();
+let profileUser = null;
+const isOwn = me && me.username === profileUsername;
+if (!profileUsername) window.location.href = me ? `profile.html?u=${me.username}` : 'login.html';
+
+const BANNER_GRADIENTS = [
+  'linear-gradient(135deg,#1a1040,#0f1f3d,#1a0f2e)',
+  'linear-gradient(135deg,#0f2027,#203a43,#2c5364)',
+  'linear-gradient(135deg,#1a0533,#2d1b69,#11998e)',
+  'linear-gradient(135deg,#0d0d0d,#1a1a2e,#16213e)',
+  'linear-gradient(135deg,#200122,#6f0000,#200122)',
+];
+function bannerGrad(username) { return BANNER_GRADIENTS[username.charCodeAt(0) % BANNER_GRADIENTS.length]; }
+
+async function loadProfile() {
+  try {
+    profileUser = await api(`/users/profile/${profileUsername}/`);
+    document.title = `@${profileUser.username} — Pulse`;
+    renderHeader(profileUser);
+    document.getElementById('profile-tabs').classList.remove('hidden');
+    if (isOwn) document.getElementById('edit-tab').classList.remove('hidden');
+    loadPosts();
+  } catch(e) {
+    document.getElementById('profile-area').innerHTML = '<div class="empty-state"><div class="empty-state-icon">👻</div><h3>User not found</h3></div>';
+  }
+}
+
+function renderHeader(user) {
+  document.getElementById('profile-area').innerHTML = `
+    <div class="glass" style="overflow:hidden;margin-bottom:20px">
+      <div class="profile-banner" style="background:${bannerGrad(user.username)}"></div>
+      <div class="profile-body">
+        <div class="profile-avatar-wrap">
+          <div class="profile-avatar-ring">
+            ${avatarHTML(user,'av-xl')}
+          </div>
+          <div class="profile-actions">
+            ${!isOwn && me ? `
+              <button class="btn ${user.is_following?'btn-outline':'btn-primary'} btn-sm" id="follow-btn" onclick="toggleFollow()">
+                ${user.is_following ? 'Unfollow' : 'Follow'}
+              </button>
+              <button class="btn btn-outline btn-sm" onclick="openDM('${user.username}')">
+                <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                DM
+              </button>
+            ` : isOwn ? `<button class="btn btn-outline btn-sm" onclick="document.querySelector('[onclick*=edit]').click()">Edit profile</button>` : ''}
+          </div>
+        </div>
+        <div class="profile-name">${user.first_name||''} ${user.last_name||''} ${(!user.first_name&&!user.last_name)?user.username:''}</div>
+        <div class="profile-handle">@${user.username}</div>
+        ${user.bio ? `<div class="profile-bio">${escHtml(user.bio)}</div>` : ''}
+        ${user.website ? `<div style="margin-top:6px"><a href="${user.website}" target="_blank" style="color:var(--accent2);font-size:.86rem">${user.website}</a></div>` : ''}
+        <div class="profile-stats">
+          <div><div class="stat-val">${user.posts_count}</div><div class="stat-lbl">Posts</div></div>
+          <div><div class="stat-val">${user.followers_count}</div><div class="stat-lbl">Followers</div></div>
+          <div><div class="stat-val">${user.following_count}</div><div class="stat-lbl">Following</div></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function toggleFollow() {
+  if (!me) { window.location.href='login.html'; return; }
+  const btn = document.getElementById('follow-btn');
+  const isFollowing = btn.textContent.trim() === 'Unfollow';
+  try {
+    await api(`/users/${profileUsername}/follow/`, { method: isFollowing?'DELETE':'POST' });
+    profileUser = await api(`/users/profile/${profileUsername}/`);
+    renderHeader(profileUser);
+    toast(isFollowing ? `Unfollowed @${profileUsername}` : `Following @${profileUsername} ✦`);
+  } catch(e) { toast('Action failed'); }
+}
+
+async function loadPosts() {
+  const el = document.getElementById('profile-content');
+  el.innerHTML = '<div class="loading-wrap"><div class="spinner"></div></div>';
+  try {
+    const posts = await api(`/posts/?author=${profileUsername}`);
+    if (!posts.length) {
+      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">✍️</div><h3>${isOwn?'Share your first post!':'No posts yet'}</h3></div>`;
+      return;
+    }
+    el.innerHTML = posts.map(renderPost).join('');
+  } catch(e) { el.innerHTML='<p style="color:var(--text3);font-size:.86rem">Could not load posts.</p>'; }
+}
+
+function renderEditForm() {
+  const u = profileUser;
+  document.getElementById('profile-content').innerHTML = `
+    <div class="glass" style="padding:24px">
+      <h3 style="font-family:var(--font-display);margin-bottom:20px;font-size:1rem">Edit Profile</h3>
+      <div id="edit-err" class="alert alert-error hidden"></div>
+      <div id="edit-ok" class="alert alert-success hidden"></div>
+      <div class="form-group"><label>Bio</label><textarea class="form-control" id="edit-bio" maxlength="300">${u.bio||''}</textarea></div>
+      <div class="form-group"><label>Website</label><input type="url" class="form-control" id="edit-web" value="${u.website||''}" placeholder="https://..."></div>
+      <div class="form-group"><label>First name</label><input type="text" class="form-control" id="edit-first" value="${u.first_name||''}"></div>
+      <div class="form-group"><label>Last name</label><input type="text" class="form-control" id="edit-last" value="${u.last_name||''}"></div>
+      <div class="form-group"><label>Profile photo</label><input type="file" class="form-control" id="edit-avatar" accept="image/*"></div>
+      <button class="btn btn-primary" onclick="saveProfile()">Save changes</button>
+    </div>
+  `;
+}
+
+async function saveProfile() {
+  const form = new FormData();
+  form.append('bio', document.getElementById('edit-bio').value);
+  form.append('website', document.getElementById('edit-web').value);
+  form.append('first_name', document.getElementById('edit-first').value);
+  form.append('last_name', document.getElementById('edit-last').value);
+  const avatar = document.getElementById('edit-avatar').files[0];
+  if (avatar) form.append('avatar', avatar);
+  try {
+    const updated = await api(`/users/profile/${profileUsername}/`, { method:'PATCH', form });
+    Auth.save(Auth.getToken(), updated);
+    profileUser = updated;
+    renderHeader(updated);
+    renderNavbar();
+    document.getElementById('edit-ok').textContent = '✦ Profile saved!';
+    document.getElementById('edit-ok').classList.remove('hidden');
+    toast('Profile updated ✦');
+  } catch(e) {
+    const msg = typeof e==='object' ? Object.values(e).flat().join(' ') : 'Save failed.';
+    document.getElementById('edit-err').textContent = msg;
+    document.getElementById('edit-err').classList.remove('hidden');
+  }
+}
+
+function switchTab(tab, btn) {
+  document.querySelectorAll('.tab-btn').forEach(t => t.classList.remove('active'));
+  btn.classList.add('active');
+  if (tab==='posts') loadPosts();
+  else renderEditForm();
+}
+
+document.addEventListener('DOMContentLoaded', loadProfile);
+</script>
+</body>
+</html>

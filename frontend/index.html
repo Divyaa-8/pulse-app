@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pulse — Your Feed</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="navbar" id="navbar"></nav>
+
+<div class="app-layout">
+  <!-- Left sidebar -->
+  <aside class="sidebar-left">
+    <nav class="sidebar-nav">
+      <a href="index.html" class="active">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        Home
+      </a>
+      <a href="messages.html">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Messages
+        <span class="badge" id="dm-badge" style="display:none">!</span>
+      </a>
+      <a href="search.html">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+        Explore
+      </a>
+      <div id="profile-link"></div>
+    </nav>
+    <div style="margin-top:20px" id="create-btn-wrap"></div>
+  </aside>
+
+  <!-- Feed -->
+  <main class="feed-col">
+    <div id="compose-area"></div>
+    <div class="tabs" id="feed-tabs">
+      <button class="tab-btn active" onclick="switchTab('all',this)">For You</button>
+      <button class="tab-btn" onclick="switchTab('following',this)">Following</button>
+    </div>
+    <div id="posts-feed">
+      <div class="loading-wrap"><div class="spinner"></div></div>
+    </div>
+  </main>
+
+  <!-- Right sidebar -->
+  <aside class="sidebar-right">
+    <div class="sidebar-card" id="suggested-wrap">
+      <h3>Who to follow</h3>
+      <div id="suggested-users"><div class="spinner" style="margin:16px auto;width:20px;height:20px"></div></div>
+    </div>
+  </aside>
+</div>
+
+<script src="app.js"></script>
+<script>
+let currentTab = 'all';
+
+function renderCompose() {
+  const area = document.getElementById('compose-area');
+  if (!Auth.isLoggedIn()) { area.innerHTML = ''; return; }
+  const me = Auth.getUser();
+  area.innerHTML = `
+    <div class="compose">
+      <div class="compose-row">
+        ${avatarHTML(me, 'av-md')}
+        <textarea class="compose-textarea" id="post-content" placeholder="What's happening?" maxlength="1000" oninput="document.getElementById('char-count').textContent=this.value.length"></textarea>
+      </div>
+      <div class="compose-footer">
+        <label class="btn btn-ghost btn-sm" style="cursor:pointer;border-radius:99px">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          Photo
+          <input type="file" id="post-image" accept="image/*" class="hidden" onchange="previewImg(this)">
+        </label>
+        <span class="compose-char"><span id="char-count">0</span>/1000</span>
+        <button class="btn btn-primary btn-sm" onclick="createPost()">Post</button>
+      </div>
+      <div id="img-preview" style="margin-top:10px"></div>
+    </div>
+  `;
+}
+
+function previewImg(input) {
+  const file = input.files[0]; if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    document.getElementById('img-preview').innerHTML = `<img src="${e.target.result}" style="max-height:180px;border-radius:10px;object-fit:cover">`;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function createPost() {
+  const content = document.getElementById('post-content').value.trim();
+  if (!content) { toast('Write something!'); return; }
+  const form = new FormData();
+  form.append('content', content);
+  const imgFile = document.getElementById('post-image').files[0];
+  if (imgFile) form.append('image', imgFile);
+  try {
+    const post = await api('/posts/create/', { method: 'POST', form });
+    document.getElementById('posts-feed').insertAdjacentHTML('afterbegin', renderPost(post));
+    document.getElementById('post-content').value = '';
+    document.getElementById('img-preview').innerHTML = '';
+    document.getElementById('char-count').textContent = '0';
+    toast('✦ Posted!');
+  } catch(e) { toast('Could not post. Is server running?'); }
+}
+
+async function switchTab(tab, btn) {
+  if (!Auth.isLoggedIn() && tab === 'following') { window.location.href = 'login.html'; return; }
+  currentTab = tab;
+  document.querySelectorAll('.tab-btn').forEach(t => t.classList.remove('active'));
+  btn.classList.add('active');
+  loadFeed();
+}
+
+async function loadFeed() {
+  const feedEl = document.getElementById('posts-feed');
+  feedEl.innerHTML = '<div class="loading-wrap"><div class="spinner"></div></div>';
+  try {
+    const endpoint = currentTab === 'following' ? '/posts/?feed=true' : '/posts/';
+    const posts = await api(endpoint);
+    if (!posts.length) {
+      feedEl.innerHTML = `<div class="empty-state"><div class="empty-state-icon">✦</div><h3>${currentTab==='following'?'Follow people to see their posts':'No posts yet — be the first!'}</h3></div>`;
+      return;
+    }
+    feedEl.innerHTML = posts.map(renderPost).join('');
+  } catch(e) {
+    feedEl.innerHTML = '<div class="empty-state"><div class="empty-state-icon">⚠</div><h3>Cannot connect to server</h3><p style="font-size:.86rem;margin-top:6px">Make sure Django is running on port 8000</p></div>';
+  }
+}
+
+async function loadSuggested() {
+  const me = Auth.getUser();
+  try {
+    const users = await api('/users/');
+    const filtered = users.filter(u => !me || u.username !== me.username).slice(0, 4);
+    if (!filtered.length) { document.getElementById('suggested-wrap').style.display='none'; return; }
+    document.getElementById('suggested-users').innerHTML = filtered.map(u => `
+      <div class="suggested-user">
+        <a href="profile.html?u=${u.username}">${avatarHTML(u, 'av-sm')}</a>
+        <div class="suggested-info">
+          <a href="profile.html?u=${u.username}" class="suggested-name">${u.username}</a>
+          <div class="suggested-handle">${u.followers_count} followers</div>
+        </div>
+        ${me && me.username !== u.username ? `<button class="btn btn-outline btn-sm" onclick="quickFollow('${u.username}',this)">${u.is_following?'Unfollow':'Follow'}</button>` : ''}
+      </div>
+    `).join('');
+  } catch(e) { document.getElementById('suggested-wrap').style.display='none'; }
+}
+
+async function quickFollow(username, btn) {
+  if (!Auth.isLoggedIn()) { window.location.href='login.html'; return; }
+  const isFollowing = btn.textContent.trim() === 'Unfollow';
+  try {
+    await api(`/users/${username}/follow/`, { method: isFollowing ? 'DELETE' : 'POST' });
+    btn.textContent = isFollowing ? 'Follow' : 'Unfollow';
+    toast(isFollowing ? `Unfollowed @${username}` : `Following @${username} ✦`);
+  } catch(e) { toast('Action failed'); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const me = Auth.getUser();
+  if (me) {
+    document.getElementById('profile-link').innerHTML = `<a href="profile.html?u=${me.username}" style="display:flex;align-items:center;gap:12px;padding:11px 16px;border-radius:10px;font-size:.92rem;font-weight:500;color:var(--text2);transition:background .15s" onmouseover="this.style.background='rgba(255,255,255,.07)'" onmouseout="this.style.background=''">${avatarHTML(me,'av-sm')} Profile</a>`;
+  }
+  renderCompose();
+  loadFeed();
+  loadSuggested();
+});
+</script>
+</body>
+</html>

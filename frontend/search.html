@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Explore — Pulse</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="navbar" id="navbar"></nav>
+<div class="app-layout" style="grid-template-columns:1fr;max-width:680px">
+  <h2 style="font-family:var(--font-display);font-size:1.1rem;color:var(--text2);margin-bottom:16px">
+    Results for "<span id="query-label" style="color:var(--accent2)"></span>"
+  </h2>
+  <div id="search-results"><div class="loading-wrap"><div class="spinner"></div></div></div>
+</div>
+<script src="app.js"></script>
+<script>
+const q = new URLSearchParams(location.search).get('q') || '';
+document.title = `"${q}" — Pulse`;
+
+document.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('query-label').textContent = q;
+  if (document.getElementById('nav-search')) document.getElementById('nav-search').value = q;
+  const el = document.getElementById('search-results');
+  if (!q.trim()) { el.innerHTML='<div class="empty-state"><h3>Type something to search</h3></div>'; return; }
+  try {
+    const users = await api(`/users/?search=${encodeURIComponent(q)}`);
+    if (!users.length) {
+      el.innerHTML='<div class="empty-state"><div class="empty-state-icon">🔍</div><h3>No users found</h3><p style="font-size:.86rem;margin-top:6px">Try a different username</p></div>';
+      return;
+    }
+    const me = Auth.getUser();
+    el.innerHTML = users.map(u => `
+      <div class="glass" style="display:flex;align-items:center;gap:16px;padding:18px;margin-bottom:12px">
+        <a href="profile.html?u=${u.username}">${avatarHTML(u,'av-lg')}</a>
+        <div style="flex:1;min-width:0">
+          <a href="profile.html?u=${u.username}" class="uname" style="font-size:.97rem">${u.username}</a>
+          <div class="umeta" style="margin-top:2px">${u.bio||'No bio yet'}</div>
+          <div class="umeta" style="margin-top:4px">${u.followers_count} followers · ${u.posts_count} posts</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          ${me && me.username!==u.username ? `
+            <button class="btn ${u.is_following?'btn-outline':'btn-primary'} btn-sm" id="follow-${u.username}" onclick="toggleFollow('${u.username}',this)">
+              ${u.is_following?'Unfollow':'Follow'}
+            </button>
+            <button class="btn btn-ghost btn-sm" onclick="openDM('${u.username}')">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `).join('');
+  } catch(e) {
+    el.innerHTML='<div class="empty-state"><p class="text-muted">Search failed. Is the server running?</p></div>';
+  }
+});
+
+async function toggleFollow(username, btn) {
+  if (!Auth.isLoggedIn()) { window.location.href='login.html'; return; }
+  const isFollowing = btn.textContent.trim()==='Unfollow';
+  try {
+    await api(`/users/${username}/follow/`, { method: isFollowing?'DELETE':'POST' });
+    btn.textContent = isFollowing?'Follow':'Unfollow';
+    btn.className = `btn ${isFollowing?'btn-primary':'btn-outline'} btn-sm`;
+    toast(isFollowing ? `Unfollowed @${username}` : `Following @${username} ✦`);
+  } catch(e) { toast('Action failed'); }
+}
+</script>
+</body>
+</html>
