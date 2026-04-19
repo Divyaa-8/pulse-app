@@ -1,4 +1,4 @@
-# 📣 SocialApp — Mini Social Media Platform
+# 📣 PULSE — Mini Social Media Platform
 
 A full-stack social media app built with **Django REST Framework** + **Vanilla JS**.
 
